@@ -1,12 +1,13 @@
-FROM golang:1.17-alpine3.15 as builder
-RUN apk add --no-cache git
-RUN go get -u -v github.com/kyxap1/pwgen && \
-  rm -rf /go/src
-RUN apk del git
+FROM golang:1.27-alpine3.24 as builder
+WORKDIR /src
+COPY go.mod go.sum ./
+RUN go mod download
+COPY . .
+RUN CGO_ENABLED=0 go build -o /out/pwgen .
 
-FROM alpine:3.15 as base
+FROM alpine:3.25 as base
 RUN adduser -S -h /app pwgen
-COPY --from=builder /go/bin/pwgen /app/pwgen
+COPY --from=builder /out/pwgen /app/pwgen
 RUN chown -R pwgen: /app
 USER pwgen
 WORKDIR /app

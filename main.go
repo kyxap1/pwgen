@@ -1,17 +1,19 @@
 package main
 
 import (
+	"context"
 	"fmt"
 	"log"
 	"net/http"
 	"os"
 	"os/signal"
 	"syscall"
+	"time"
 
-	"github.com/braintree/manners"
 	"github.com/caarlos0/env"
 	"github.com/kyxap1/pwgen/handlers"
 	"github.com/kyxap1/pwgen/health"
+	"github.com/sethvargo/go-password/password"
 )
 
 const version = "1.0.0"
@@ -32,7 +34,12 @@ func main() {
 
 	cfg := config{}
 	if err := env.Parse(&cfg); err != nil {
-		fmt.Printf("%+v\n", err)
+		log.Fatal(err)
+	}
+	// Settings go-password rejects fail at startup rather than on every request.
+	if _, err := password.Generate(cfg.PasswordLength, cfg.NumDigits,
+		cfg.NumSymbols, cfg.NoUpper, cfg.AllowRepeat); err != nil {
+		log.Fatal(err)
 	}
 
 	httpAddr := fmt.Sprintf("%s:%s", cfg.HttpHost, cfg.HttpPort)
@@ -45,9 +52,14 @@ func main() {
 	mux.HandleFunc("/healthz/status", health.HealthzStatusHandler)
 	mux.Handle("/version", handlers.VersionHandler(version))
 
-	httpServer := manners.NewServer()
-	httpServer.Addr = httpAddr
-	httpServer.Handler = handlers.LoggingHandler(mux)
+	httpServer := &http.Server{
+		Addr:              httpAddr,
+		Handler:           handlers.LoggingHandler(mux),
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 
 	errChan := make(chan error, 10)
 
@@ -66,7 +78,7 @@ func main() {
 			}
 		case s := <-signalChan:
 			log.Println(fmt.Sprintf("Captured %v. Exiting...", s))
-			httpServer.BlockingClose()
+			httpServer.Shutdown(context.Background())
 			os.Exit(0)
 		}
 	}
